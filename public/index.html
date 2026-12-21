@@ -1,0 +1,184 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<title>The Writer — ChatGPT AI</title>
+<meta name="description" content="The Writer — 3D-игра от первого лица. Желания исполняет ИИ через защищённый сервер.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font:15px system-ui,sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+button{font:inherit;border:0;border-radius:22px;padding:10px 14px;background:#f3ecd8;color:#1d2440}
+.f{position:fixed}
+#hud{left:10px;top:calc(env(safe-area-inset-top,0px) + 8px);text-shadow:0 1px 3px #000}
+#btns{right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);display:grid;grid-template-columns:auto auto;gap:8px}
+#pad{left:24px;bottom:calc(env(safe-area-inset-bottom,0px) + 24px);width:110px;height:110px;border-radius:50%;border:2px solid #fff8}
+#book{display:none;left:50%;top:8%;transform:translateX(-50%);width:min(88vw,420px);background:#f3ecd8;color:#1d2440;padding:16px;border-radius:6px;font-family:Georgia,serif}
+#book input{box-sizing:border-box;width:100%;font:18px Georgia,serif;border:0;border-bottom:2px solid #1d2440;background:none;padding:6px 0;margin:8px 0;user-select:text;-webkit-user-select:text}
+#book button{background:#1d2440;color:#fff}
+#msg{left:50%;top:40%;transform:translateX(-50%);text-align:center;text-shadow:0 1px 4px #000;pointer-events:none;width:90vw}
+</style></head><body>
+<div class="f" id="hud"></div><div class="f" id="msg">Идите: WASD или круг. Смотрите: мышь или палец.<br>T — тетрадь писателя, E — действие.</div>
+<div class="f" id="pad"></div>
+<div class="f" id="btns"><button data-k="KeyT">✒️ Писать</button><button data-k="KeyE">✋ Действие</button><button data-k="KeyC">Присесть</button><button data-k="Space">Прыжок</button><button data-k="ShiftLeft">Бег</button></div>
+<form class="f" id="book">Напишите желание, и мир изменится.<input id="wish" maxlength="140" placeholder="Посреди леса появился замок"><button>Записать</button> <button type="button" id="close">Закрыть</button></form>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,$=id=>document.getElementById(id),V=(x,y,z)=>new T.Vector3(x,y,z);
+let seed=7;const R=()=>(seed=(seed*16807)%2147483647)/2147483647,rr=(a,b)=>a+R()*(b-a);
+const sc=new T.Scene(),cam=new T.PerspectiveCamera(72,innerWidth/innerHeight,.1,700),rn=new T.WebGLRenderer({antialias:true});
+rn.setPixelRatio(Math.min(devicePixelRatio,1.75));rn.toneMapping=T.ACESFilmicToneMapping;rn.toneMappingExposure=1.25;rn.shadowMap.type=T.PCFSoftShadowMap;rn.setSize(innerWidth,innerHeight);rn.shadowMap.enabled=true;document.body.prepend(rn.domElement);
+cam.rotation.order='YXZ';sc.add(cam);sc.fog=new T.Fog(0x99bbdd,60,380);sc.background=new T.Color();
+const hemi=new T.HemisphereLight(0xcfe4ff,0x4a4030,.7),sun=new T.DirectionalLight(0xfff0d0,.8);
+sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-60,right:60,top:60,bottom:-60,far:300});sc.add(hemi,sun,sun.target);
+const P={лес:[-350,-250],деревня:[150,100],город:[350,-300],горы:[-300,350],озеро:[0,-150],поле:[300,250],завод:[500,100],лаборатория:[-550,50]};
+const sm=(a,b,v)=>{v=Math.min(1,Math.max(0,(v-a)/(b-a)));return v*v*(3-2*v)};
+function H(x,z){let h=Math.sin(x*.02)*Math.cos(z*.017)*4+Math.sin(x*.06+z*.05);
+for(const k of['деревня','город','поле','завод','лаборатория']){const[a,b]=P[k];h*=k=='город'?sm(150,200,Math.hypot(x-a,z-b)):sm(60,130,Math.hypot(x-a,z-b))}
+const m=1-sm(60,260,Math.hypot(x+300,z-350));h+=m*(45+18*Math.sin(x*.045)*Math.sin(z*.05));
+h*=1-m*0;const l=1-sm(50,110,Math.hypot(x,z+150));h=h*(1-l)-7*l;
+const r=1-sm(5,18,Math.abs(x+120+Math.sin(z*.012)*50));h=h*(1-r)-3*r*(1-m);
+const c=(1-sm(3,7,Math.abs(z-350)))*(x>-420&&x<-180?1:0);return h*(1-c)+1*c}
+const mats={},M=c=>mats[c]||(mats[c]=new T.MeshLambertMaterial({color:c}));
+const bg=new T.BoxGeometry(1,1,1),solids=[],acts=[],plats=[];
+function box(x,y,z,w,h,d,c,solid=true,par=sc){const m=new T.Mesh(bg,M(c));m.scale.set(w,h,d);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;par.add(m);
+if(solid)solids.push(m.userData.b={x,z,w:w/2,d:d/2,y0:y-h/2,y1:y+h/2,m});return m}
+const g=new T.PlaneGeometry(1600,1600,320,320);g.rotateX(-Math.PI/2);{const p=g.attributes.position,col=[],c=new T.Color();
+for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),h=H(x,z);p.setY(i,h);c.set(h<-1?0x8a7a55:h>38?0xeeeeee:h>16?0x77736a:Math.hypot(x-300,z-250)<90?0xc2a84a:0x4f7a3a);c.offsetHSL(0,0,rr(-.02,.02));col.push(c.r,c.g,c.b)}
+g.setAttribute('color',new T.Float32BufferAttribute(col,3));g.computeVertexNormals()}
+const ground=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true}));ground.receiveShadow=true;sc.add(ground);
+const water=new T.Mesh(new T.PlaneGeometry(1600,1600),new T.MeshLambertMaterial({color:0x2a6f97,transparent:true,opacity:.75}));water.rotation.x=-Math.PI/2;water.position.y=-1.5;sc.add(water);
+function inst(geo,c,list){const m=new T.InstancedMesh(geo,M(c),list.length),o=new T.Object3D();list.forEach(([x,y,z,s],i)=>{o.position.set(x,y,z);o.scale.setScalar(s);o.updateMatrix();m.setMatrixAt(i,o.matrix)});m.frustumCulled=false;sc.add(m)}
+const trees=[];while(trees.length<2600){const f=R()<.7,x=f?rr(-650,-130):rr(-750,750),z=f?rr(-600,100):rr(-750,750),h=H(x,z);if(h>-.5&&h<30&&Object.entries(P).every(([k,[a,b]])=>k=='лес'||Math.hypot(x-a,z-b)>(k=='город'?150:80)))trees.push([x,h,z,rr(.7,1.6)])}
+inst(new T.CylinderGeometry(.25,.4,4,5).translate(0,2,0),0x5b3d26,trees);inst(new T.ConeGeometry(2.4,7,7).translate(0,6.5,0),0x2f5d34,trees);
+trees.forEach(([x,y,z,s])=>solids.push({x,z,w:.35*s,d:.35*s,y0:y,y1:y+4*s}));
+function house(x,z,w,d,c,fl=1){const y=Math.max(0,H(x,z)),hh=4*fl;
+box(x,y+hh/2,z-d/2,w,hh,.4,c);box(x-w/2,y+hh/2,z,.4,hh,d,c);box(x+w/2,y+hh/2,z,.4,hh,d,c);
+const s=(w-2)/2;box(x-1-s/2,y+hh/2,z+d/2,s,hh,.4,c);box(x+1+s/2,y+hh/2,z+d/2,s,hh,.4,c);if(hh>3)box(x,y+(hh+3)/2,z+d/2,2,hh-3,.4,c);
+box(x,y+hh+.2,z,w+.6,.4,d+.6,0x5a3a32);
+for(let f=0;f<fl;f++)for(const i of[-1,1])box(x+i*w/3,y+f*4+2.2,z+d/2+.22,1.2,1.2,.1,0xaedcf0,false);
+const door=box(x,y+1.5,z+d/2,2,3,.25,0x7a4f2a);acts.push({m:door,door:true});
+const chest=box(x-w/3,y+.45,z-d/3,1.4,.9,.9,0x9b6a24);acts.push({m:chest,item:['фонарь','карта','старый ключ','яблоко','страница рукописи'][R()*5|0]})}
+for(let i=0;i<12;i++)house(120+(i%4)*22,70+(i/4|0)*26,10,9,[0xd8c3a0,0xb98b6a,0xc9d0c4][i%3]);
+for(let i=0;i<4;i++)house(-380+i*260,i%2?450:-500,9,8,0xa89070);
+function tex(n,draw){const c=document.createElement('canvas');c.width=c.height=n;draw(c.getContext('2d'));const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=4;return t}
+const facades=['#a8553f','#c9b79a','#7d8a99','#5f7f8c','#b5b0a6'].map((col,n)=>{const lit=[...Array(16)].map(()=>R()<.45),win=(c,f)=>{for(let k=0;k<16;k++){const x=(k%4)*32+7,y=(k/4|0)*32+7;f(c,x,y,k)}};
+return mats['f'+n]=new T.MeshLambertMaterial({map:tex(128,c=>{c.fillStyle=col;c.fillRect(0,0,128,128);win(c,(c,x,y)=>{c.fillStyle='#e8e4da';c.fillRect(x-2,y-2,22,23);c.fillStyle='#2b4358';c.fillRect(x,y,18,19);c.fillStyle='#6f93ad';c.fillRect(x,y,18,6)})}),emissive:0xffc870,emissiveMap:tex(128,c=>{c.fillStyle='#000';c.fillRect(0,0,128,128);win(c,(c,x,y,k)=>{if(lit[k]){c.fillStyle='#fff';c.fillRect(x,y,18,19)}})})})});
+function tower(x,z,w,h,n){const gg=new T.BoxGeometry(w,h,w),uv=gg.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*w/16,uv.getY(i)*h/16);const r=M(0x4c4a48),f=facades[n],m=new T.Mesh(gg,[f,f,r,r,f,f]);m.position.set(x,h/2,z);m.castShadow=m.receiveShadow=true;sc.add(m);solids.push({x,z,w:w/2,d:w/2,y0:0,y1:h});box(x+2,h+1,z-2,3,2,3,0x666a70,false)}
+box(350,.02,-300,190,.1,190,0x9b978e,false);
+for(let i=-3;i<=3;i++){box(350+i*28,.08,-300,8,.1,176,0x33363b,false);box(350,.09,-300+i*28,176,.1,8,0x33363b,false);for(let k=-80;k<=80;k+=8){box(350+i*28,.15,-300+k,.25,.05,3,0xe8d36a,false);if(k%32==0){box(354.6+i*28,2.5,-300+k,.2,5,.2,0x222428,false);box(354.2+i*28,5,-300+k,1,.3,.5,0xfff1c0,false)}}}
+for(let i=-3;i<3;i++)for(let j=-3;j<3;j++){const x=350+(i+.5)*28,z=-300+(j+.5)*28,n=R()*5|0;if((i*5+j+40)%7==0)house(x,z,14,13,0xb7a58c,2);else tower(x,z,16,10+(R()*R()*48|0),n)}
+for(let i=0;i<5;i++){house(470+i*24,100,18,16,0x8d5a45,2);box(470+i*24,13,80,4,26,4,0x664438)}
+house(-550,50,26,20,0xdfe8ec);box(-550,.6,44,6,1.2,2,0x3fe0b0);
+house(-550,10,6,6,0x444a50);
+for(let x=-410;x<=-190;x+=10){for(const s of[-6,6])box(x,4,350+s,10,9,2,0x55504a);box(x,9,350,10,2,14,0x4a453f)}
+acts.push({m:box(-300,1.6,354,1,1,1,0xffd24a,false),item:'секретная рукопись'});
+const hands=[-1,1].map(s=>{const h=new T.Group();box(0,0,0,.11,.11,.5,0xd9a179,false,h);box(0,0,.28,.14,.14,.2,0x33415c,false,h);h.position.set(s*.34,-.3,-.6);h.rotation.y=s*.15;cam.add(h);return h});
+const people=[],pc=[0xb8433f,0x3f6fb8,0x4a8a52,0xd1a13c,0x6d4c8f,0x2f3a46,0xd9d4c8],ball=new T.SphereGeometry(.21,10,8);
+function person(ax,az,dx,dz,len){const g=new T.Group(),c=pc[R()*7|0],skin=[0xe8b58f,0xc98e66,0x8d5a3b][R()*3|0],limb=(x,y,l,col,w)=>{const p=new T.Group();p.position.set(x,y,0);box(0,-l/2,0,w,l,w,col,false,p);g.add(p);return p};
+const legs=[limb(-.14,.85,.85,0x2b3040,.2),limb(.14,.85,.85,0x2b3040,.2)],arms=[limb(-.36,1.5,.7,c,.14),limb(.36,1.5,.7,c,.14)];const body=box(0,1.2,0,.54,.7,.3,c,false,g);
+const head=new T.Mesh(ball,M(skin));head.position.y=1.77;g.add(head);box(0,1.95,-.02,.4,.14,.4,[0x2a1d14,0x8a5a2b,0x111111][R()*3|0],false,g);sc.add(g);
+acts.push({m:body,talk:['«Город снова живой!»','«Вы слышали про писателя?»','«Ночью в лесу видели огни…»','«Говорят, в лаборатории что-то прячут».','«Хорошего дня!»'][R()*5|0]});people.push({g,legs,arms,ax,az,dx,dz,len,sp:rr(1.1,1.9),off:rr(0,400)})}
+for(let i=0;i<32;i++){const line=(i%6-2)*28,side=i%2?3:-3;i%4<2?person(350+line+side,-382,0,1,164):person(268,-300+line+side,1,0,164)}
+for(let i=0;i<10;i++)person(115,i%2?83:109,1,0,75);
+const sunball=new T.Mesh(new T.SphereGeometry(16,16,12),new T.MeshBasicMaterial({color:0xfff2b0,fog:false}));sc.add(sunball);
+const puffs=[];for(let i=0;i<40;i++){const x=rr(-700,700),z=rr(-700,700);for(let k=0;k<5;k++)puffs.push([x+k*9,rr(115,125),z+rr(-8,8),rr(.7,1.5)])}inst(new T.SphereGeometry(8,8,6).scale(1.4,.6,1),0xffffff,puffs);
+const round=trees.filter((t,i)=>i%3==0);inst(new T.SphereGeometry(2.3,8,6).translate(0,7.5,0),0x4d8a3a,round);
+const tufts=[];for(let i=0;i<6000;i++){const x=rr(-200,450),z=rr(-120,400),h=H(x,z);if(h>-.8&&h<14)tufts.push([x,h,z,rr(.6,1.4)])}inst(new T.ConeGeometry(.18,.7,4).translate(0,.3,0),0x66a043,tufts);
+ground.material.map=tex(128,c=>{for(let i=0;i<4096;i++){const v=200+R()*55|0;c.fillStyle=`rgb(${v},${v},${v})`;c.fillRect((i%64)*2,(i/64|0)*2,2,2)}});ground.material.map.repeat.set(160,160);ground.material.needsUpdate=true;
+sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.0005;
+const me={x:350,y:2,z:-205,vy:0},key={},inv=[],ray=new T.Raycaster();let yaw=0,pitch=0,fly=false,xray=false,quake=0,weather='',day=.3,reach=0,last=0,room,db,myId=Math.random().toString(36).slice(2,8),peers={};
+const say=t=>{$('msg').textContent=t;clearTimeout(say.t);say.t=setTimeout(()=>$('msg').textContent='',4000)};
+const rain=new T.Points(new T.BufferGeometry().setFromPoints([...Array(1500)].map(()=>V(rr(-30,30),rr(0,30),rr(-30,30)))),new T.PointsMaterial({color:0xddeeff,size:.12}));sc.add(rain);
+const OPS=['castle','island','quake','fly','xray','rain','snow','clear','night','day','ai'];
+function parse(s){s=s.toLowerCase();const at=[['лес','лес'],['дерев','деревня'],['город','город'],['гор[аыу]','горы'],['озер','озеро'],['пол[ея]','поле'],['завод','завод'],['лаборат','лаборатория']].find(a=>RegExp(a[0]).test(s));
+const op=[['замок|з[aа]мк','castle'],['остров','island'],['землетряс','quake'],['лета|пол[её]т','fly'],['сквозь стен','xray'],['дожд|ливень','rain'],['снег','snow'],['ясн|солн','clear'],['ночь|темн','night'],['день|утро|рассвет','day']].find(a=>RegExp(a[0]).test(s));
+return op&&{op:op[1],at:at&&at[1],off:/перестал|больше не|исчез|отмен/.test(s)}}
+function apply(w){if(!OPS.includes(w.op))return;const on=!w.off;let[x,z]=Object.prototype.hasOwnProperty.call(P,w.at)?P[w.at]:[+w.x||0,+w.z||0];
+if(w.op=='castle'&&on){const y=Math.max(0,H(x,z));house(x,z,24,20,0x9a96a0,4);for(const i of[-14,14])for(const j of[-12,12]){box(x+i,y+14,z+j,5,28,5,0x85818c);box(x+i,y+29,z+j,6,2,6,0x7b2d3a)}}
+if(w.op=='island'&&on){if(!w.at)[x,z]=P.озеро;box(x,-1,z,36,2.4,36,0xc9b06a,false);plats.push({x,z,w:18,y:.2});box(x+6,3,z+4,.8,6,.8,0x5b3d26);box(x+6,7,z+4,6,2,6,0x2f7d44,false)}
+if(w.op=='quake'&&Date.now()-w.t<15000)quake=on?12:0;
+if(w.op=='fly')fly=on;
+if(w.op=='xray'&&w.by==myId){xray=on;Object.values(mats).forEach(m=>{m.transparent=on;m.opacity=on?.3:1;m.depthWrite=!on;m.needsUpdate=true})}
+if(['rain','snow','clear'].includes(w.op))weather=w.op=='clear'||!on?'':w.op;
+if(w.op=='night')day=.75;if(w.op=='day')day=.25;if(w.op=='ai')magic(w,x,z)}
+let speedK=1,jumpK=1,grav=1,skyC=null,things=[];
+const num=(v,a,b,d=1)=>Number.isFinite(+v)&&v!==null?Math.max(a,Math.min(b,+v)):d,hex=c=>/^#[0-9a-f]{6}$/i.test(c)?c:null;
+function magic(w,cx,cz){const d=w.d||{};
+if(d.speed!=null)speedK=num(d.speed,.2,6);if(d.jump!=null)jumpK=num(d.jump,.3,5);if(d.gravity!=null)grav=num(d.gravity,.1,3);if(d.sky!=null)skyC=hex(d.sky);
+if(d.remove){const q=String(d.remove).toLowerCase();things=things.filter(o=>{if(q!='all'&&!o.name.includes(q))return true;sc.remove(o.g);o.boxes.forEach(b=>b.off=true);return false})}
+if(!Array.isArray(d.parts)||!d.parts.length)return;const anim=['wander','spin','float'].includes(d.anim)?d.anim:null,n=num(d.count,1,15)|0;
+for(let i=0;i<n&&things.length<120;i++){const x=cx+(i%5)*num(d.spread,2,30,8),z=cz+(i/5|0)*num(d.spread,2,30,8),y=Math.max(-1.5,H(x,z)),g=new T.Group(),boxes=[];g.position.set(x,y,z);sc.add(g);
+for(const p of d.parts.slice(0,70)){if(!Array.isArray(p))continue;const[a,b,c,W,h,D]=p.slice(0,6).map((v,k)=>num(v,k<3?-60:.1,60,k<3?0:1));const m=box(a,b,c,W,h,D,hex(p[6])||'#cccccc',false,g);
+if(!anim){const s={x:x+a,z:z+c,w:W/2,d:D/2,y0:y+b-h/2,y1:y+b+h/2};solids.push(s);boxes.push(s)}}
+things.push({g,boxes,anim,x,y,z,k:things.length,name:String(d.name||'').toLowerCase()})}}
+async function write(text){
+  const wish=String(text||'').trim();
+  if(!wish)return;
+  say('ИИ придумывает, как изменить мир…');
+  try{
+    const response=await fetch('/api/wish',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({wish, player:{x:me.x,y:me.y,z:me.z}})
+    });
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(payload.error||'Сервер ИИ недоступен');
+    const d=payload.result;
+    if(!d||typeof d!=='object')throw new Error('ИИ вернул пустой ответ');
+    const op=OPS.includes(d.op)&&d.op!=='ai'?d.op:'ai';
+    const w={op,at:d.at||null,off:!!d.off,d,x:me.x-Math.sin(yaw)*30,z:me.z-Math.cos(yaw)*30,by:myId,t:Date.now()};
+    say('ИИ исполняет желание…');
+    if(db){
+      try{await db.doc('wishes/'+w.t+'-'+myId).set(w)}
+      catch(e){apply(w);say('Готово у вас. Не удалось показать изменение другим игрокам.');return}
+    }else apply(w);
+    say('Мир изменился: '+wish);
+  }catch(e){
+    console.error(e);
+    say('Ошибка ИИ: '+(e.message||'не удалось выполнить желание'));
+  }
+}
+(async()=>{if(!window.claude)return;db=await claude.use('db');const done=new Set();
+db?.collection('wishes').orderBy('t').onSnapshot(q=>q.docs.forEach(d=>{const w=d.data();if(!done.has(w.by+w.t)){done.add(w.by+w.t);apply(w)}}));
+room=await claude.use('room');room?.onPeers(c=>{const seen={};c.peers.forEach(p=>{const q=p.presence;if(p.isMe&&p.sameTab||!q||!isFinite(q.x+q.y+q.z))return;
+let m=peers[p.peer];if(!m){m=new T.Group();box(0,.8,0,.8,1.6,.5,0xc0504d,false,m);box(0,1.9,0,.5,.5,.5,0xd9a179,false,m);sc.add(m)}m.position.set(+q.x,+q.y,+q.z);seen[p.peer]=m});
+for(const i in peers)if(!seen[i])sc.remove(peers[i]);peers=seen})})();
+const book=$('book'),open=v=>{book.style.display=v?'block':'none';if(v){document.exitPointerLock?.();setTimeout(()=>$('wish').focus(),30)}else $('wish').blur()};
+book.onsubmit=e=>{e.preventDefault();const t=$('wish').value.trim();if(t)write(t);$('wish').value='';open(false)};$('close').onclick=()=>open(false);
+function act(){reach=.3;ray.setFromCamera({x:0,y:0},cam);ray.far=4;const h=ray.intersectObjects(acts.map(a=>a.m))[0];if(!h)return;const a=acts.find(a=>a.m==h.object);
+if(a.talk)return say(a.talk);if(a.door){a.open=!a.open;a.m.visible=!a.open;a.m.userData.b.off=a.open}else if(a.item){inv.push(a.item);say('Вы нашли: '+a.item);a.item=null}else say('Здесь пусто.')}
+function down(c){if(c=='KeyT')return open(true);if(c=='KeyE')act();key[c]=true}
+onkeydown=e=>{if(book.style.display=='block'){if(e.code=='Escape')open(false);return}e.preventDefault();if(!e.repeat)down(e.code)};onkeyup=e=>key[e.code]=false;
+document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k,toggle=k=='ShiftLeft'||k=='KeyC';
+b.onpointerdown=e=>{e.preventDefault();if(toggle)key[k]=!key[k];else down(k)};if(!toggle)b.onpointerup=b.onpointercancel=b.onpointerleave=()=>key[k]=false});
+let look,stick,jx=0,jy=0;const cv=rn.domElement,turn=(x,y)=>{yaw-=x*.004;pitch=Math.max(-1.4,Math.min(1.4,pitch-y*.004))};
+cv.onpointerdown=e=>{if(e.pointerType=='mouse')try{cv.requestPointerLock()}catch(_){}look={id:e.pointerId,x:e.clientX,y:e.clientY}};
+addEventListener('pointermove',e=>{if(document.pointerLockElement)return turn(e.movementX,e.movementY);if(look?.id==e.pointerId){turn(e.clientX-look.x,e.clientY-look.y);look.x=e.clientX;look.y=e.clientY}if(stick==e.pointerId){const r=$('pad').getBoundingClientRect();jx=Math.max(-1,Math.min(1,(e.clientX-r.x-55)/45));jy=Math.max(-1,Math.min(1,(e.clientY-r.y-55)/45))}});
+$('pad').onpointerdown=e=>stick=e.pointerId;
+onpointerup=onpointercancel=e=>{if(look?.id==e.pointerId)look=null;if(stick==e.pointerId){stick=null;jx=jy=0}};
+const hit=(x,z,y)=>solids.some(b=>!b.off&&Math.abs(x-b.x)<b.w+.4&&Math.abs(z-b.z)<b.d+.4&&y+1.7>b.y0&&y+.4<b.y1);
+function floor(x,z,y){let f=H(x,z);for(const p of plats)if(Math.abs(x-p.x)<p.w&&Math.abs(z-p.z)<p.w)f=Math.max(f,p.y);for(const b of solids)if(!b.off&&Math.abs(x-b.x)<b.w&&Math.abs(z-b.z)<b.d&&b.y1<=y+.5)f=Math.max(f,b.y1);return f}
+let prev=performance.now();
+function loop(now){requestAnimationFrame(loop);const dt=Math.min(.05,(now-prev)/1000);prev=now;
+let f=(key.KeyW?1:0)-(key.KeyS?1:0)-jy,s=(key.KeyD?1:0)-(key.KeyA?1:0)+jx;const n=Math.max(1,Math.hypot(f,s));f/=n;s/=n;
+const swim=me.y<-2&&!fly,sp=(swim?3:key.KeyC?2.5:key.ShiftLeft?11:5.5)*(fly?3:1)*speedK*dt;
+const nx=me.x+(-Math.sin(yaw)*f+Math.cos(yaw)*s)*sp,nz=me.z+(-Math.cos(yaw)*f-Math.sin(yaw)*s)*sp;
+if(Math.abs(nx)<790&&!hit(nx,me.z,me.y)&&(fly||H(nx,me.z)-me.y<1.2))me.x=nx;if(Math.abs(nz)<790&&!hit(me.x,nz,me.y)&&(fly||H(me.x,nz)-me.y<1.2))me.z=nz;
+let fl=floor(me.x,me.z,me.y);if(!fly)fl=Math.max(fl,-2.7);
+if(fly){me.vy=key.Space?9:key.KeyC?-9:0}else if(swim){me.vy=key.Space?3:-1}else{if(key.Space&&me.y<=fl+.05)me.vy=7*jumpK;me.vy-=18*grav*dt}
+me.y+=me.vy*dt;if(me.y<=fl){me.y=fl;me.vy=0}
+quake=Math.max(0,quake-dt);const sh=quake?.15:0,bob=f||s?Math.sin(now*.009)*.05:0;
+cam.position.set(me.x+(R()-.5)*sh,me.y+(key.KeyC&&!fly?1:1.7)+bob+(R()-.5)*sh,me.z);cam.rotation.set(pitch,yaw,0);
+reach=Math.max(0,reach-dt);hands.forEach((h,i)=>h.position.set((i?1:-1)*.34,-.3+bob*.4,-.6-(i?reach:0)));
+day=(day+dt/600)%1;const a=day*Math.PI*2,L=Math.max(0,Math.min(1,Math.sin(a)*2+.3));
+sc.background.set(0x0a1028).lerp(new T.Color(weather?0x8a96a3:0x8ec5ee),L);if(skyC)sc.background.set(skyC);sc.fog.color.copy(sc.background);
+for(const o of things){const t=now*.001+o.k;if(o.anim=='spin')o.g.rotation.y=t;if(o.anim=='float')o.g.position.y=o.y+3+Math.sin(t)*1.5;if(o.anim=='wander'){const x=o.x+Math.sin(t*.3)*8,z=o.z+Math.cos(t*.3)*8;o.g.position.set(x,Math.max(-1.5,H(x,z)),z);o.g.rotation.y=t*.3+Math.PI/2}}sc.fog.far=weather?180:380;
+hemi.intensity=.2+.5*L;sun.intensity=.8*L*(weather?.4:1);sun.position.set(me.x+Math.cos(a)*100,100,me.z+40);sun.target.position.set(me.x,0,me.z);
+rain.visible=!!weather;rain.material.size=weather=='snow'?.3:.1;rain.position.set(me.x,(me.y-(now*(weather=='snow'?.004:.03))%15),me.z);
+if(room&&now-last>150){last=now;room.presence({x:+me.x.toFixed(1),y:+me.y.toFixed(1),z:+me.z.toFixed(1)}).catch(()=>{})}
+const near=Object.entries(P).find(([,[x,z]])=>Math.hypot(me.x-x,me.z-z)<110);
+$('hud').textContent=(near?near[0]:'дикие земли')+(inv.length?' · '+inv.join(', '):'');
+for(const p of people){const d=(Date.now()/1000*p.sp+p.off)%(p.len*2),fw=d<p.len,k=fw?d:p.len*2-d;p.g.position.set(p.ax+p.dx*k,H(p.ax+p.dx*k,p.az+p.dz*k)+.1,p.az+p.dz*k);p.g.rotation.y=Math.atan2(p.dx,p.dz)+(fw?0:Math.PI);const s=Math.sin(d*3.6)*.6;p.legs[0].rotation.x=s;p.legs[1].rotation.x=-s;p.arms[0].rotation.x=-s;p.arms[1].rotation.x=s}
+facades.forEach(f=>f.emissiveIntensity=1-L);sunball.position.set(me.x+Math.cos(a)*500,Math.sin(a)*350,me.z+200);water.position.y=-1.5+Math.sin(now*.001)*.08;
+rn.render(sc,cam)}
+requestAnimationFrame(loop);
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();rn.setSize(innerWidth,innerHeight)};
+</script></body></html>
